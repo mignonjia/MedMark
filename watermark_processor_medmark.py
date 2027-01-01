@@ -1,18 +1,14 @@
 from __future__ import annotations
 import collections
-from math import sqrt
 
 import scipy.stats
 
 import torch
-from torch import nn
 from torch import Tensor
 from tokenizers import Tokenizer
 from transformers import LogitsProcessor
 
 from nltk.util import ngrams
-
-from utils.normalizers import normalization_strategy_lookup
 
 from utils.MedMark_networks import DeltaNetwork, GammaNetwork, DeltaLSTM, GammaLSTM
 
@@ -22,15 +18,18 @@ class MedWatermarkBase:
         vocab: list[int] = None,
         context_window: int = 1,  
         hash_key: int = 15485863,  # just a large prime number to create a rng seed with sufficient bit width
-        embed_matrix: torch.FloatTensor = torch.empty(1).cuda(),
+        embed_matrix: torch.FloatTensor | None = None,
         ckpt_path: str = '',
         gamma: float = 0.5,
         delta: float = 2.0,
         device: torch.device = None,
         quantize: bool = False,
+        embed_scaler: float = 1.0,
     ):
         # watermarking parameters
         assert device, "Must pass device"
+        if embed_matrix is None:
+            raise ValueError("embed_matrix is required")
 
         self.vocab = vocab
         self.rng = None
@@ -46,7 +45,13 @@ class MedWatermarkBase:
         else:
             self.gamma = None
         if len(ckpt_path) > 0:
-            checkpoint = torch.load(ckpt_path, map_location=device)
+            # The released checkpoints hold only the two state dicts.  A
+            # checkpoint written by train_mistral.py also stores optimizer
+            # state; load such a file only if you trained it yourself.
+            try:
+                checkpoint = torch.load(ckpt_path, map_location=device, weights_only=True)
+            except Exception:
+                checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
             hidden_size = embed_matrix.shape[1]
 
             if "lstm" in list(checkpoint['delta_state_dict'].keys())[0]:
@@ -82,6 +87,20 @@ class MedWatermarkBase:
         self.gamma_list = torch.empty(0, dtype=torch.float).to(device)
         self.delta_list = torch.empty(0, dtype=torch.float).to(device)
         self.embed_matrix = embed_matrix
+        # ``embed_scaler`` lets the caller pass the language model's own
+        # embedding table (no extra copy) and rescale only the looked-up rows.
+        # The default of 1.0 keeps the behaviour of callers that pass an
+        # already rescaled table.
+        self.embed_scaler = float(embed_scaler)
+
+    def _network_input(self, token_ids: torch.LongTensor) -> torch.Tensor:
+        embeddings = self.embed_matrix[token_ids]
+        if self.embed_scaler != 1.0:
+            embeddings = embeddings * self.embed_scaler
+        if hasattr(self, "delta_network"):
+            target_dtype = next(self.delta_network.parameters()).dtype
+            embeddings = embeddings.to(target_dtype)
+        return embeddings
 
     def _seed_rng(self, input_ids: torch.LongTensor, seeding_scheme: str = None) -> None:
         assert input_ids.shape[-1] >= self.context_window, f"Compute hash seed requires at least a {self.context_window} token prefix sequence to seed rng"
@@ -90,34 +109,45 @@ class MedWatermarkBase:
         return
 
     def _get_greenlist_ids(self, input_ids: torch.LongTensor) -> list[int]:
-        # Always use ids given by OPT model
-        # since our gamma/delta network is trained on the embedding matrix of OPT model
        
         # seed the rng using the previous tokens/prefix 
         self._seed_rng(input_ids)
         
         if len(self.ckpt_path) > 0:
-            if self.adaptor == "MLP":
-                if self.gamma:
-                    gamma = self.gamma
-                else:
-                    gamma = self.gamma_network(self.embed_matrix[input_ids[-1].item()])
-                delta = self.delta_network(self.embed_matrix[input_ids[-1].item()])
-            else: # LSTM 
-                if self.gamma:                    
-                    gamma = self.gamma
-                else:
-                    gamma = self.gamma_network(self.embed_matrix[input_ids[-5:]])
-                delta = self.delta_network(self.embed_matrix[input_ids[-5:]])
+            # Generation runs under CUDA autocast for the 8B language model.
+            # The tiny watermark networks must remain FP32: a half-precision
+            # gamma can overflow in ``vocab_size * gamma`` for large Llama
+            # vocabularies even though gamma itself is a valid probability.
+            device_type = torch.device(self.device).type
+            with torch.amp.autocast(device_type, enabled=False):
+                if self.adaptor == "MLP":
+                    embeddings = self._network_input(input_ids[-1].item())
+                    if self.gamma:
+                        gamma = self.gamma
+                    else:
+                        gamma = self.gamma_network(embeddings)
+                    delta = self.delta_network(embeddings)
+                else: # LSTM
+                    embeddings = self._network_input(input_ids[-5:])
+                    if self.gamma:
+                        gamma = self.gamma
+                    else:
+                        gamma = self.gamma_network(embeddings)
+                    delta = self.delta_network(embeddings)
         else:
             delta = self.delta
             gamma = self.gamma
-        
-        
-        self.gamma_list = torch.cat([self.gamma_list, gamma])
-        self.delta_list = torch.cat([self.delta_list, delta])
 
-        greenlist_size = int(self.vocab_size * gamma)
+        gamma = gamma.reshape(-1).float()
+        delta = delta.reshape(-1).float()
+        if gamma.numel() != 1 or not torch.isfinite(gamma).all():
+            raise ValueError(f"gamma network must return one finite scalar, got {gamma}")
+        if not 0.0 < gamma.item() < 1.0:
+            raise ValueError(f"gamma network output must be in (0, 1), got {gamma.item()}")
+        if delta.numel() != 1 or not torch.isfinite(delta).all():
+            raise ValueError(f"delta network must return one finite scalar, got {delta}")
+
+        greenlist_size = int(self.vocab_size * gamma.item())
         vocab_permutation = torch.randperm(self.vocab_size, device=self.device, generator=self.rng)
         
         greenlist_ids = vocab_permutation[:greenlist_size] 
@@ -158,7 +188,7 @@ class MedWatermarkLogitsProcessor(MedWatermarkBase, LogitsProcessor):
                 greenlist_ids, gamma, delta = self._get_greenlist_ids(input_ids[b_idx])
 
             green_tokens_mask = self._calc_greenlist_mask(logits=scores[b_idx], greenlist_token_ids=greenlist_ids)
-            scores[b_idx][green_tokens_mask] = scores[b_idx][green_tokens_mask] + delta.half()
+            scores[b_idx][green_tokens_mask] = scores[b_idx][green_tokens_mask] + delta.to(scores.dtype)
         
         return scores
 
@@ -170,7 +200,6 @@ class MedWatermarkDetector(MedWatermarkBase):
         tokenizer_trained: Tokenizer = None,
         tokenizer_test: Tokenizer = None,
         z_threshold: float = 4.0,
-        normalizers: list[str] = ["unicode"],  # or also: ["unicode", "homoglyphs", "truecase"]
         ignore_repeated_bigrams: bool = True,
         **kwargs,
     ):
@@ -189,11 +218,14 @@ class MedWatermarkDetector(MedWatermarkBase):
 
         self.min_prefix_len = self.context_window
 
-        self.normalizers = []
-        for normalization_strategy in normalizers:
-            self.normalizers.append(normalization_strategy_lookup(normalization_strategy))
-
         self.ignore_repeated_bigrams = ignore_repeated_bigrams
+
+    def _get_greenlist_ids(self, input_ids: torch.LongTensor) -> list[int]:
+        # The detector keeps the gamma of every scored token for the z-score.
+        greenlist_ids, gamma, delta = super()._get_greenlist_ids(input_ids)
+        self.gamma_list = torch.cat([self.gamma_list, gamma])
+        self.delta_list = torch.cat([self.delta_list, delta])
+        return greenlist_ids, gamma, delta
 
     def _compute_z_score(self, observed_count, T):
         # count refers to number of green tokens, T is total number of tokens
@@ -201,14 +233,13 @@ class MedWatermarkDetector(MedWatermarkBase):
         mean = torch.sum(self.gamma_list)
         z = (observed_count - mean)/torch.sqrt(var)         
 
-        # print(self.gamma_list) 
-        # print(self.delta_list) 
-        # exit()  
         self.gamma_list = torch.empty(0, dtype=torch.float).to(self.device)
         self.delta_list = torch.empty(0, dtype=torch.float).to(self.device)
         return z
 
     def _compute_p_value(self, z):
+        if hasattr(z, "detach"):
+            z = z.detach()
         p_value = scipy.stats.norm.sf(z.cpu())
         return p_value
 
@@ -306,12 +337,6 @@ class MedWatermarkDetector(MedWatermarkBase):
         assert (text is not None) ^ (tokenized_text is not None), "Must pass either the raw or tokenized string"
         if return_prediction:
             kwargs["return_p_value"] = True  # to return the "confidence":=1-p of positive detections
-
-        # run optional normalizers on text
-        for normalizer in self.normalizers:
-            text = normalizer(text)
-        if len(self.normalizers) > 0:
-            print(f"Text after normalization:\n\n{text}\n")
 
         if tokenized_text is None:
             if self.tokenizer_test is not None:

@@ -1,20 +1,15 @@
 general:
-  model_name_or_path: "mistralai/Mistral-7B-Instruct-v0.2" 
+  model_name_or_path: "mistralai/Mistral-7B-Instruct-v0.2"
   model_STS: "Salesforce/SFR-Embedding-2_R"
   load_fp16: true
-  use_gpu: true
 
 dataset:
-  dataset_name: "HealthSearchQA" # "clinical_notes" # "radiology" #  
-  dataset_config_name: None
+  dataset_name: "HealthSearchQA"  # or "radiology", "clinical_notes"
   dataset_split: test
 
 generation:
   new_tokens: 100
-  no_repeat_ngram_size: None
-  min_prompt_tokens: None
-  max_input_len: None
-  limit_indices: null
+  no_repeat_ngram_size: null
   use_sampling: true
   sampling_temp: 1.0
   top_k: 50
@@ -23,18 +18,15 @@ generation:
   batch_size: 20
 
 watermark:
-  scheme: "KGW" 
+  scheme: "KGW"
   wm_key: 0
   ignore_repeated_bigrams: false
-  detection_z_threshold: 4.0
-  ckpt_path: ""
-  normalizers: ""
   gamma: 0.1
   delta: 4.0
-  store_spike_ents: true
   cnt_fpr: 10000
   context_window: 1
 
 logging:
-  log_generated_text: True
-
+  log_generated_text: true
+  output_dir: "eval"
+  limit_samples: null

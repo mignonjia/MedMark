@@ -1,0 +1,9 @@
+<|begin_of_text|><|start_header_id|>system<|end_header_id|>
+
+You are a knowledgeable medical professional.<|eot_id|><|start_header_id|>user<|end_header_id|>
+
+Given the following discharge summary or hospital course for a patient:
+
+DISCHARGE_PLACE
+
+Briefly answer the question within only a few sentences: QUESTION_PLACE<|eot_id|><|start_header_id|>assistant<|end_header_id|>

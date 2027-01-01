@@ -87,17 +87,6 @@ class GammaNetwork(nn.Module):
         return self.gamma(x)
 
 class GammaLSTM(nn.Module):
-    # def __init__(self, input_dim=2048, hidden_size=256, init_val=0.25, device="cpu"):
-    #     super(GammaLSTM, self).__init__()
-    #     self.hidden_size = hidden_size
-    #     self.lstm = nn.LSTM(input_dim, hidden_size, batch_first=True)
-    #     self.fc = nn.Linear(hidden_size, 1)
-    #     self.activation = nn.Sigmoid()
-    #     self.init_val = init_val
-    #     nn.init.constant_(self.fc.bias, np.log(init_val / (1 - init_val)))  # Set bias to the calculated value
-    #     self.device = device
-    #     self.to(self.device) 
-
     def __init__(self, input_dim=2048, hidden_size=256, init_val=0.25, device="cpu"):
         super(GammaLSTM, self).__init__()
         self.hidden_size = hidden_size
@@ -143,16 +132,6 @@ class GammaLSTM(nn.Module):
         return out
 
 class DeltaLSTM(nn.Module):
-    # def __init__(self, input_dim=2048, hidden_size=256, init_val=2.0, device="cpu"):
-    #     super(DeltaLSTM, self).__init__()
-    #     self.hidden_size = hidden_size
-    #     self.lstm = nn.LSTM(input_dim, hidden_size, batch_first=True)
-    #     self.fc = nn.Linear(hidden_size, 1)
-    #     self.init_val = init_val
-    #     nn.init.constant_(self.fc.bias, init_val)  # Set bias to the calculated value
-    #     self.device = device
-    #     self.to(self.device)
-
     def __init__(self, input_dim=2048, hidden_size=256, init_val=2.0, device="cpu"):
         super(DeltaLSTM, self).__init__()
         self.hidden_size = hidden_size

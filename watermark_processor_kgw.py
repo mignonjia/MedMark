@@ -1,18 +1,14 @@
 from __future__ import annotations
 import collections
-from math import sqrt
 
 import scipy.stats
 
 import torch
-from torch import nn
 from torch import Tensor
 from tokenizers import Tokenizer
 from transformers import LogitsProcessor
 
 from nltk.util import ngrams
-
-from utils.normalizers import normalization_strategy_lookup
 
 class KGWWatermarkBase:
     def __init__(
@@ -53,9 +49,6 @@ class KGWWatermarkBase:
         delta = self.delta
         gamma = self.gamma
         
-        self.gamma_list = torch.cat([self.gamma_list, gamma])
-        self.delta_list = torch.cat([self.delta_list, delta])
-
         greenlist_size = int(self.vocab_size * gamma)
         vocab_permutation = torch.randperm(self.vocab_size, device=self.device, generator=self.rng)
         
@@ -93,7 +86,6 @@ class KGWWatermarkDetector(KGWWatermarkBase):
         *args,
         tokenizer: Tokenizer = None,
         z_threshold: float = 4.0,
-        normalizers: list[str] = ["unicode"],  # or also: ["unicode", "homoglyphs", "truecase"]
         ignore_repeated_bigrams: bool = True,
         **kwargs,
     ):
@@ -107,11 +99,14 @@ class KGWWatermarkDetector(KGWWatermarkBase):
         
         self.min_prefix_len = self.context_window
 
-        self.normalizers = []
-        for normalization_strategy in normalizers:
-            self.normalizers.append(normalization_strategy_lookup(normalization_strategy))
-        
         self.ignore_repeated_bigrams = ignore_repeated_bigrams
+
+    def _get_greenlist_ids(self, input_ids: torch.LongTensor) -> list[int]:
+        # The detector keeps the gamma of every scored token for the z-score.
+        greenlist_ids, gamma, delta = super()._get_greenlist_ids(input_ids)
+        self.gamma_list = torch.cat([self.gamma_list, gamma])
+        self.delta_list = torch.cat([self.delta_list, delta])
+        return greenlist_ids, gamma, delta
 
     def _compute_z_score(self, observed_count, T):
         # count refers to number of green tokens, T is total number of tokens
@@ -211,12 +206,6 @@ class KGWWatermarkDetector(KGWWatermarkBase):
         assert (text is not None) ^ (tokenized_text is not None), "Must pass either the raw or tokenized string"
         if return_prediction:
             kwargs["return_p_value"] = True  # to return the "confidence":=1-p of positive detections
-
-        # run optional normalizers on text
-        for normalizer in self.normalizers:
-            text = normalizer(text)
-        if len(self.normalizers) > 0:
-            print(f"Text after normalization:\n\n{text}\n")
 
         if tokenized_text is None:
             assert self.tokenizer is not None, (

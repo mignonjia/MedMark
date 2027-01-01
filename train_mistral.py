@@ -1,11 +1,8 @@
 import os
 import argparse
-# os.environ['HF_HOME'] = "/data1/mingjia/cache/huggingface"
-# print(f"Current huggingface cache dir: {os.environ['HF_HOME']}")
 import json
 
 from tqdm import tqdm
-import wandb
 import torch
 import torch.nn.functional as F
 import random
@@ -16,16 +13,23 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 import torch.utils.checkpoint
 
-# better bool flag type for argparse
-from utils.submitit import str2bool
-
-# some file i/o helpers
 from utils.MedMark_networks import GammaNetwork, DeltaNetwork, GammaLSTM, DeltaLSTM
 
 # Reproducible
 hash_key = 15485863
 torch.manual_seed(hash_key)
 torch.cuda.manual_seed(hash_key)
+
+def str2bool(v):
+    if isinstance(v, bool):
+        return v
+    if v.lower() in ("yes", "true", "t", "y", "1"):
+        return True
+    elif v.lower() in ("no", "false", "f", "n", "0"):
+        return False
+    else:
+        raise argparse.ArgumentTypeError("Boolean value expected.")
+
 
 def last_token_pool(last_hidden_states, attention_mask):
     left_padding = (attention_mask[:, -1].sum() == attention_mask.shape[0])
@@ -210,6 +214,7 @@ def main(args):
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     if args.wandb:
+        import wandb
         # start a new wandb run to track this experiment, will send data to it later
         run = wandb.init(
             # set the wandb project where this run will be logged

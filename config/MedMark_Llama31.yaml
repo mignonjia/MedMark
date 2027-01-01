@@ -1,0 +1,41 @@
+# MedMark trained and evaluated on Llama-3.1-8B-Instruct.
+# Semantic similarity uses Llama-Embed-Nemotron-8B, which shares the tokenizer.
+general:
+  model_name_or_path: "meta-llama/Llama-3.1-8B-Instruct"
+  model_STS: "nvidia/llama-embed-nemotron-8b"
+  # Model the checkpoint was trained with. When it is the generation model,
+  # the split and preference networks read its embedding table directly.
+  reference_model_name_or_path: "meta-llama/Llama-3.1-8B-Instruct"
+  semantic_pooling: "mean"
+  semantic_trust_remote_code: true
+  semantic_attention_implementation: "eager"
+  load_fp16: true
+
+dataset:
+  dataset_name: "HealthSearchQA"  # or "radiology", "clinical_notes"
+  dataset_split: test
+
+generation:
+  new_tokens: 100
+  no_repeat_ngram_size: null
+  use_sampling: true
+  sampling_temp: 1.0
+  top_k: 50
+  top_p: 0.9
+  generation_seed: 42
+  batch_size: 8
+
+watermark:
+  scheme: "MedMark"
+  wm_key: 0
+  ignore_repeated_bigrams: false
+  embed_scaler: 100
+  ckpt_path: "ckpt/llama31/0.1_3.0.pth"
+  gamma: null  # null: predicted by the split network
+  cnt_fpr: 10000
+  context_window: 1
+
+logging:
+  log_generated_text: true
+  output_dir: "eval"
+  limit_samples: null

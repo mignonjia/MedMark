@@ -1,0 +1,5 @@
+<s>[INST] You are a knowledgeable medical professional. Given the following discharge summary or hospital course for a patient. 
+
+DISCHARGE_PLACE
+
+Briefly answer the question within only a few sentences: QUESTION_PLACE [/INST]

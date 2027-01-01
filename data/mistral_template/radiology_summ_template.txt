@@ -1,0 +1,8 @@
+<s>[INST] You are a knowledgeable radiologist. Based on the Indication and Findings of the radiology report, generate the Impression. 
+Directly write the Impression without any introductory text, context, or explanations.
+
+Indication: INDICATION_TEMPLATE 
+
+Findings: FINDING_TEMPLATE 
+
+Impression: [/INST]
